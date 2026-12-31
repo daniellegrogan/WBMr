@@ -8,7 +8,6 @@
 
 library(terra)
 library(RCurl)  # enables sourcing R code from github
-library(lubridate)
 
 # wbm_load()
 wbm_load.script = getURL("https://raw.githubusercontent.com/daniellegrogan/WBMr/master/wbm_load.R", ssl.verifypeer=F)
@@ -26,74 +25,113 @@ id_mouth = function(basin.ID, # gridded file with basin ID values
   mxy   # this returns a SpatVector object with point location of the basin mouth
 }
 
-############################################################################################################
-mouth_ts = function(ID,            # ID of the basin for which you want data from the mouth
-                    basin.ID,      # basin ID file (ascii grid of basin IDs)
-                    up.area,       # upstream area file (ascii grid)
-                    path,          # path to wbm output files
-                    varname,       # variable name in wbm output file to extract
-                    yrs){          # years of wbm output to extract
-
-  wbm.data = wbm_load(path, varname, yrs)                 # load wbm data
-  mxy = id_mouth(basin.ID, ID, up.area)                   # identify basin mouth point
-  data.mouth = extract(wbm.data, mxy)                      # extract wbm data from basin mouth point
-  data.mouth[,2:length(data.mouth)]                 
-}
 
 ############################################################################################################
 ### Output table of yearly values
-mouth_ts_basins_annual = function(basin.ID.list,     # list of basin ID values. Typically numeric, but could be character string. Must match basin_ID_grid file
-                                  basin.ID.grid,     # grid acsii file giving the ID value for each grid cell
-                                  up.area,           # upstream area file (ascii grid)
-                                  path,              # character string: path to wbm output (directory with .nc files in it)
-                                  varname,           # character string: variable to extract from basin mouth points
-                                  yrs,               # years of wbm output to extract
-                                  out.nm = NA        # optional name to save output
+mouth_ts_basins_annual = function(
+    basin.ID.list,   # Vector of basin IDs
+    basin.ID.grid,   # Raster of basin IDs
+    up.area,         # Raster of upstream drainage area
+    path,            # Directory containing WBM outputs
+    varname,         # WBM variable to extract
+    yrs,             # Years to extract
+    out.nm = NA      # Optional CSV output filename
 ){
-  out.table = data.frame(matrix(nr=length(basin.ID.list), nc=length(yrs)))
-  rownames(out.table) = basin.ID.list
-  colnames(out.table) = yrs
-  for(i in 1:length(basin.ID.list)){
-    out.table[i, ] = mouth_ts(basin.ID.list[i],   # ID of the basin for which you want data from the mouth
-                              basin.ID.grid,      # basin ID file (ascii grid of basin IDs)
-                              up.area,            # upstream area file (ascii grid)
-                              path,               # path to wbm output
-                              varname,            # variable name in wbm output file to extract
-                              yrs)                # years of wbm output to extract
-    
-  }
-  if(!is.na(out.nm)){
+  
+  # 1. Identify mouth coordinates for all basins
+  mouth.xy = do.call(
+    rbind,
+    lapply(basin.ID.list, function(ID) {
+      id_mouth(basin.ID.grid, ID, up.area)
+    })
+  )
+  
+  # 2. Load WBM data 
+  wbm.data = wbm_load(path, varname, yrs)
+  
+  # 3. Extract all basin mouth time series at once
+  mouth.data = terra::extract(wbm.data, mouth.xy, ID = FALSE)
+  
+  # 4. Format output
+  out.table = as.data.frame(mouth.data)
+  
+  rownames(out.table) = as.character(basin.ID.list)
+  colnames(out.table) = as.character(yrs)
+  
+  # 5. Optionally save output
+  if (!is.na(out.nm)) {
     write.csv(out.table, out.nm)
-    print(paste(out.nm, "written to file"))
+    message(out.nm, " written to file")
   }
+  
   return(out.table)
 }
 
 ############################################################################################################
-### Monthly values
-mouth_ts_basins_monthly = function(basin.ID.list,     # list of basin ID values. Typically numeric, but could be character string. Must match basin_ID_grid file
-                                   basin.ID.grid,     # grid acsii file giving the ID value for each grid cell
-                                   up.area,           # upstream area file (ascii grid)
-                                   path,              # character string: path to wbm output (directory with .nc files in it)
-                                   varname,           # character string: variable to extract from basin mouth points
-                                   yrs,               # years of wbm output to extract
-                                   out.nm = NA        # optional name to save output
+### Output table of monthly values
+
+############################################################################################################
+### Output table of monthly values
+
+mouth_ts_basins_monthly = function(
+    basin.ID.list, # Vector of basin IDs
+    basin.ID.grid, # Raster of basin IDs
+    up.area,       # Raster of upstream drainage area
+    path,          # Directory containing WBM outputs
+    varname,       # WBM variable to extract
+    yrs,           # Years to extract
+    out.nm = NA    # Optional CSV output filename
 ){
-  out.table = data.frame(matrix(nr=length(basin.ID.list), nc=length(yrs)*12))
-  rownames(out.table) = basin.ID.list
-  colnames(out.table) = seq(from = ymd(paste(yrs[1], "01", "01", sep="-")), to=ymd(paste(yrs[length(yrs)], "12", "01", sep="-")), by="month")
-  for(i in 1:length(basin.ID.list)){
-    out.table[i, ] = mouth_ts(basin.ID.list[i],   # ID of the basin for which you want data from the mouth
-                              basin.ID.grid,      # basin ID file (ascii grid of basin IDs)
-                              up.area,            # upstream area file (ascii grid)
-                              path,               # path to wbm output
-                              varname,            # variable name in wbm output file to extract
-                              yrs)                # years of wbm output to extract
-    
+  
+  # 1. Identify mouth locations for all basins
+  mouth.xy = do.call(
+    rbind,
+    lapply(basin.ID.list, function(ID) {
+      id_mouth(basin.ID.grid, ID, up.area)
+    })
+  )
+  
+  # 2. Load WBM data once
+  wbm.data = wbm_load(path, varname, yrs)
+  
+  # 3. Extract all basin mouth time series at once
+  mouth.data = terra::extract(
+    wbm.data,
+    mouth.xy,
+    ID = FALSE
+  )
+  
+  # 4. Generate monthly column names
+  months = as.vector(
+    outer(
+      yrs,
+      sprintf("%02d", 1:12),
+      paste,
+      sep = "-"
+    )
+  )
+  
+  # Ensure months are ordered chronologically
+  months = as.vector(t(
+    outer(yrs, sprintf("%02d", 1:12), paste, sep = "-")
+  ))
+  
+  # 5. Check dimensions
+  if (ncol(mouth.data) != length(months)) {
+    stop("Number of WBM raster layers does not match the expected number of months.")
   }
-  if(!is.na(out.nm)){
+  
+  # 6. Format output
+  out.table = as.data.frame(mouth.data)
+  
+  rownames(out.table) = as.character(basin.ID.list)
+  colnames(out.table) = months
+  
+  # 7. Optionally save output
+  if (!is.na(out.nm)) {
     write.csv(out.table, out.nm)
-    print(paste(out.nm, "written to file"))
+    message(out.nm, " written to file")
   }
+  
   return(out.table)
 }
